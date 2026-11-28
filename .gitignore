@@ -1,0 +1,20 @@
+# Third-party checkouts
+/Virtual-FM-1/
+/fm1-emu/
+/emu-bin/
+/.venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Generated research artifacts: firmware, dumps, captures, docs
+/research/*.fwsc
+/research/*.bin
+/research/*.docx
+/research/*.txt
+/research/*.png
+/research/*.log
+
+# Third-party reference downloads
+/research/fm1_ota.py

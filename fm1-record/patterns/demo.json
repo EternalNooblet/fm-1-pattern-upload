@@ -1,0 +1,23 @@
+{
+  "name": "demo",
+  "length": 16,
+  "channel": 1,
+  "steps": [
+    {"notes": [60], "velocity": 100},
+    {"notes": []},
+    {"notes": [64, 67], "velocity": 90},
+    {"notes": []},
+    {"notes": [67], "velocity": 100},
+    {"notes": []},
+    {"notes": [72], "velocity": 110},
+    {"notes": []},
+    {"notes": [60], "velocity": 80},
+    {"notes": []},
+    {"notes": [64, 67], "velocity": 70},
+    {"notes": []},
+    {"notes": [67], "velocity": 60},
+    {"notes": []},
+    {"notes": [72], "velocity": 50},
+    {"notes": []}
+  ]
+}
