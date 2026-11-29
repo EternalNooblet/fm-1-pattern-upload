@@ -1,0 +1,8 @@
+pattern 1: default (existing bank was blank/invalid) bank, writing 32968 bytes ...
+verified
+device reset into the application
+virtual loader commands: 1200x1, FB01x9, FB04x129, FC0Ax1, FC0Cx1, FD05x258
+bank header: 44 37 51 34 02 00 00 00 02 00 b4 80 14 c8 78 71 c6 3f 16 22
+booted V16 steps: [[72], [], [65, 69], [], [60], [], [64], []]
+pattern 1 step 1 notes: [72] velocity: 100 rest step 2: yes
+RESULT: PASS
