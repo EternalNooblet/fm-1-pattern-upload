@@ -255,19 +255,34 @@ class UsbBotTransport(ScsiTransport):
 
 
 def find_loader_device(timeout_s: float = 20.0):
-    """Wait for a USB mass-storage device to appear and return (device, interface)."""
+    """Wait for a supported USB mass-storage device to appear and return it."""
     import usb.core  # type: ignore
 
+    known = {
+        (0x4C4A, 0xC755),   # FM-1 normal mode
+        (0x4D4A, 0x4155),   # FM-1 / WL82 loader
+        (0x1209, 0x0001),
+        (0x3654, 0x7756),
+        (0x4353, 0xB64B),
+    }
     deadline = time.time() + timeout_s
     while time.time() < deadline:
+        found = []
         for dev in usb.core.find(find_all=True):
+            if (getattr(dev, "idVendor", None), getattr(dev, "idProduct", None)) not in known:
+                continue
             try:
                 cfg = dev.get_active_configuration()
             except Exception:
                 continue
             for intf in cfg:
                 if intf.bInterfaceClass == 8:   # mass storage
-                    return dev, intf.bInterfaceNumber
+                    found.append((dev, intf.bInterfaceNumber))
+                    break
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            raise LoaderError("more than one supported mass-storage device is connected")
         time.sleep(0.25)
     raise LoaderError("the FM-1 did not appear as a USB mass-storage device")
 

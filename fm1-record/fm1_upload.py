@@ -118,8 +118,15 @@ def hardware(args) -> int:
     try:
         proto, transport = fm1_loader.open_loader(
             port_name=args.port, timeout_s=args.timeout, loader_path=args.loader)
+    except ImportError as e:
+        print(f"error: missing USB dependency ({e}); pip install pyusb mido python-rtmidi",
+              file=sys.stderr)
+        return 1
     except fm1_loader.LoaderError as e:
         print(f"error: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"error: could not enter the recovery loader: {e}", file=sys.stderr)
         return 1
     try:
         bank = fm1_loader.read_bank(proto)
@@ -174,6 +181,16 @@ def hardware(args) -> int:
         proto.run_app()
         print("device reset into the application")
         return 0
+    except fm1_loader.LoaderError as e:
+        print(f"error: {e}", file=sys.stderr)
+        print("If the FM-1 is still in the loader, power-cycle it and retry.",
+              file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"error: {e}", file=sys.stderr)
+        print("If the FM-1 is still in the loader, power-cycle it and retry.",
+              file=sys.stderr)
+        return 1
     finally:
         transport.close()
 
