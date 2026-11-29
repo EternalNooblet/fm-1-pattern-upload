@@ -16,6 +16,12 @@ from the tested `fm1-backup-restore` WL82 protocol and still needs its first
 run on a physical unit. See [`HARDWARE-TEST.md`](HARDWARE-TEST.md) for the
 safe first-run checklist.
 
+There is also a hardware-path proof that needs no FM-1: a strict in-process
+WL82 mass-storage device answers INQUIRY, FC0A, FD05, FB01, FB04 and FC0C, and
+the real `fm1_upload.py --device` path runs against it unchanged. The bank it
+writes is then booted in official V16 and the pattern is checked. See
+`test_virtual_loader_upload.py`.
+
 ---
 
 ## True upload: `fm1_upload.py`
@@ -149,13 +155,19 @@ it uses note 28 at velocity 1 as a filler. The upload path above is better.
 
 ```sh
 python3 test_seq64_emulator.py     # pattern file -> patched flash -> V16 boot
+python3 test_virtual_loader_upload.py  # full --device path against a virtual WL82 loader
 python3 test_loader_protocol.py    # WL82 CDB/CRC/run-app wire format
 python3 test_bot_transport.py      # USB BOT CBW/CSW and short transfers
 python3 test_v16_emulator.py       # legacy recorder path, 16/64 steps
 ```
 
-All four pass offline. The remaining hardware-only step is the actual USB
-loader write on a physical FM-1; `--dump-bank` is the safe first run.
+All pass offline. In `test_virtual_loader_upload.py` the real hardware path
+issues INQUIRY once, FC0A once, FD05 258 times (read + verify), FB01 9 times
+(one per sector), FB04 129 times (one per page), and FC0C once; the resulting
+flash boots official V16 with steps `[[72], [], [65, 69], [], [60], [], [64], []]`.
+
+The remaining hardware-only step is the actual USB loader write on a physical
+FM-1; `--dump-bank` is the safe first run.
 
 ## Files
 

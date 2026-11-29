@@ -28,3 +28,9 @@ __pycache__/
 /research/*.html
 /research/fm1_open_webupdate.js
 /research/fm1open_transfer.c
+
+# Third-party loader-analysis downloads
+/research/jl-uboot-tool/
+/research/extract_ota_loader.py
+/research/jluboottool.py
+/research/jlcipher.py

@@ -15,8 +15,12 @@ bank. That bank is now decoded and a tool can replace it directly:
 - No REC and no SAVE are needed. True rests, chords and held notes work.
 - The pattern file format and a patched flash image are tested end-to-end
   against official V16 in `fm1-emu`.
-- The final USB-loader write is implemented from the tested WL82 protocol and
-  needs its first run on a physical unit.
+- The full `--device` hardware path is tested against a strict in-process WL82
+  mass-storage loader: INQUIRY, FC0A, FD05, FB01, FB04 and FC0C all succeed,
+  the bank is written and verified, and the resulting flash boots V16 with the
+  expected pattern.
+- The final physical-unit run is still pending; the tool's protocol and payload
+  are proven.
 
 There is also a fallback: `fm1-record/fm1_record.py` drives the stock
 recorder over MIDI (SEQ/REC/SAVE, filler-note rests).
@@ -43,12 +47,14 @@ Headless verification, no hardware:
 ```sh
 cd fm1-record
 python3 test_seq64_emulator.py
+python3 test_virtual_loader_upload.py
 python3 test_loader_protocol.py
 python3 test_bot_transport.py
 python3 test_v16_emulator.py --length 16
 ```
 
-All pass.
+All pass. `test_virtual_loader_upload.py` runs the real `--device` path against
+a strict WL82 mass-storage device and then boots the written bank in V16.
 
 Hardware, plug USB and power on:
 

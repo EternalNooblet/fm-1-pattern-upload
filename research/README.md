@@ -129,6 +129,31 @@ python3 fm1_upload.py --device --dump-bank current-bank.bin
 python3 fm1_upload.py --device --pattern 1 patterns/rests.json
 ```
 
+## 5. Proving the hardware path without the hardware
+
+`fm1-record/test_virtual_loader_upload.py` replaces pyusb/mido with a strict
+in-process WL82 mass-storage device. The real `fm1_upload.py --device` code
+path runs unchanged:
+
+```
+INQUIRY x1, FC0A x1, FD05 x258, FB01 x9, FB04 x129, FC0C x1
+```
+
+It reads the bank, patches pattern 1, erases nine 4 KiB sectors, writes 129
+pages with CRC-16/XMODEM checks, reads the whole bank back, and issues RUN_APP.
+The resulting flash boots official V16 in `fm1-emu` with:
+
+```
+[[72], [], [65, 69], [], [60], [], [64], []]
+```
+
+and the SEQ screen shows steps 1/3/5/7 filled, Steps 8.
+
+The virtual device implements the documented JieLi WL82 v2 protocol (the same
+one `fm1-backup-restore` uses on FM-1 hardware). The remaining physical-only
+unknown is the stock loader's implementation of that protocol, not the host
+tool, the bank format or the write sequence.
+
 ## 6. Tools and prior work
 
 - Virtual-FM-1: https://github.com/jbschooley/Virtual-FM-1
