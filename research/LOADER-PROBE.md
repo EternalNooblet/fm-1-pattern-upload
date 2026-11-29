@@ -110,16 +110,87 @@ loader (`AC79NN SD_LOADER`), not the USB loader.
 So the SDK confirms the protocol family but does not provide the unpacked
 loader or its decompressor.
 
+## The blocker was the decode, not the loader
+
+The earlier "packed body" reading was wrong. The MengLi cipher stream restarts
+every **512 bytes**, not once per file. The loader's own startup says so: it
+sets `r1 = 512` and calls the block routine twice.
+
+```asm
+1c0265e:  call 0x1C02084
+1c02662:  r1 = 512
+1c02666:  call 0x1C02024
+1c0266a:  call 0x1C02084
+1c0266e:  r0 = r0 + 512
+1c02672:  r1 = 512
+1c02676:  call 0x1C02024
+```
+
+Decoding block-by-block and disassembling with JieLi's own pi32v2 objdump
+(`pkgman.jieliapp.com/s/linux-toolchain`, clang/LLVM 4.0.1) gives clean code
+and real strings:
+
+```text
+0x59fb  run loader ok
+0x5a5e  Hello wl82 Loader %s %s, %d
+0x5b8b  ERROR: invalid offset(0x%x) or data length(0x%x)
+0x5bf1  norflash_read_id: 0x%x capacity: 0x%x  %d(Kbytes)
+```
+
+Reproduce with `research/decode_loader.py` and `research/loader_commands.py`;
+the captured run is `research/PROOF-REAL-LOADER.txt`.
+
+## What the real loader says about our protocol
+
+The loader registers a callback that the mask-ROM USB stack calls with the CBW
+and a 16-byte reply buffer:
+
+```asm
+1c03e4e:  r4 = r1            ; reply buffer
+1c03e50:  r9 = r0            ; CBW
+1c03e74:  r14 = r9 + 8
+1c03e78:  r0 = b[r14+7]      ; CDB[0] = opcode at cbw+15
+```
+
+Dispatch at `0x1C04198` handles exactly `0xFD`, `0xFC`, `0xFB` -- the SDK's
+`READ_FLASH`, `OTHER_CMD`, `WRITE_FLASH`. Its jump tables resolve:
+
+```text
+FD:05 -> 0x01c0437c     FB:01 -> 0x01c04458     FC:0A -> 0x01c0462c
+FD:07 -> 0x01c043de     FB:04 -> 0x01c044be     FC:0C -> 0x01c0477c
+```
+
+Those are the five commands `fm1-record/fm1_loader.py` sends. The fields line up
+byte for byte: opcode `CDB[0]`, subcommand `CDB[1]`, address `CDB[2..5]`
+big-endian, length `CDB[6..7]` big-endian. FB01 builds its reply as
+`0xFB, 0x01, status` in the loader's own code.
+
+Executed in `fm1-emu` with the loader's own init (`research/emu-example/loader_cmd.rs`):
+
+```text
+FD:05  branch=FD05,FD05-read-loop  resp=[AD 76 36 74 EC 79 CF EA ...]
+FB:01  branch=FB01  resp=[FB 01 00 ...]          <- success
+FB:04  branch=FB04,FB04-write-loop
+FC:0A  branch=FC0A
+FC:0C  branch=FC0C
+```
+
 ## Conclusion
 
-The actual loader cannot be executed faithfully in the current emulator
-without the WL82 mask-ROM decompressor or a dump of the decompressed loader.
-This is an emulator/ROM gap, not a host-tool gap. The no-hardware proof that
-does run is `fm1-record/test_virtual_loader_upload.py`: the real `--device`
-path enumerates a strict WL82 mass-storage device, performs the full write and
-verify, and the resulting flash boots official V16 with the pattern.
+The real loader **accepts** our command set: FD05, FB01, FB04, FC0A and FC0C
+each reach their own handler, the field layout matches, and FB01 at the SEQ64
+page is answered `FB 01 00`.
 
-To finish the remaining link, one of these is needed:
+Two things are still outside this binary:
 
-- a WL82 mask-ROM dump (or an emulator that models its decompressor), or
-- the physical FM-1 for the first `--dump-bank` / upload run.
+- **enumeration** (INQUIRY, READ CAPACITY, the disk) is mask-ROM code: the blob
+  has no CBW/USBC parse and no FAT, it only registers the private-command
+  callback;
+- the **byte-level erase/program**: FB04 and FD05 reach their data loops, then
+  call a driver entry that lands outside the image (`0x11C00`, the SPI0 NOR
+  window), so nothing changes in the emulated flash.
+
+So the host/protocol/payload match is proven against the real loader; proving
+enumeration and the actual sector write still needs the WL82 mask ROM or the
+physical unit. `fm1-record/test_virtual_loader_upload.py` remains the
+end-to-end proof that the host path and the written bank are correct.

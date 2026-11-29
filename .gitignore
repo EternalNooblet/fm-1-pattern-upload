@@ -37,3 +37,6 @@ __pycache__/
 
 # JieLi SDK reference downloads
 /research/sdk_*
+
+# Vendored JieLi toolchain (25 MB archive, 161 MB unpacked)
+/research/toolchain/
