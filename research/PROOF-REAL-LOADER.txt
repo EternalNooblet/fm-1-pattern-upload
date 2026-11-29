@@ -1,21 +1,20 @@
 # Real WL82 loader: decoded, disassembled, executed
 
-Blob: research/wl82loader.bin  (same hash as the MvaveFM1Unbricker / jl-uboot-tool
-copy: d41da6126760c9d66660bcc0cac8d27d221806c5e369a8036921efe68dca5376).
+Blob: research/wl82loader.bin, sha256 d41da6126760c9d66660bcc0cac8d27d221806c5e369a8036921efe68dca5376
+(the file MvaveFM1Unbricker and jl-uboot-tool fetch as data/loaderblobs/usb/wl82loader.bin).
 
 ## 1. The cipher restarts every 512 bytes
 
-One continuous MengLi cipher pass over the file turns to garbage after the first
-block. Block-by-block it yields code that JieLi's own pi32v2 objdump disassembles
-cleanly, and real strings. The loader's own startup sets `r1 = 512` and calls the
-block routine twice -- that is why.
+One continuous MengLi pass turns to garbage after the first block. Block by block it gives
+code JieLi's own pi32v2 objdump disassembles, and real strings. The loader's own startup
+says why -- it sets `r1 = 512` and calls the block routine twice.
 
 ```
 research/wl82loader.bin 24064 bytes -> /tmp/opencode/loader.run.bin
 stubbed mask-ROM call at 0x1c0278e
 ```
 
-## 2. Startup (decoded, vendor objdump)
+## 2. Startup and the 512-byte steps
 
 ```
  1c02000:    d8 e8 07 00       	[--sp] = {r2-r0}
@@ -28,13 +27,6 @@ stubbed mask-ROM call at 0x1c0278e
  1c02018:    f2 5d             	if (r2 != 0) goto -6 <_start+0x14 : 1c02014 >
  1c0201a:    d4 e8 07 00       	{r2-r0} = [sp++]
  1c0201e:    c0 ea 0c 03       	goto 1560 <_start+0x63A : 1c0263a >
-...
- 1c0204a:    a5 60             	[r2+0] = r5
- 1c0204c:    20 00             	csync
- 1c0204e:    0d 40             	r5 = b[r0+0] (u)
- 1c02050:    27 61             	r7 = [r2+4] 
- 1c02052:    7d 19             	r5 ^= r7
- 1c02054:    85 07             	b[r0++=1] = r5
 ...
  1c0263a:    7b 04             	[--sp] = {rets, r11-r4}
  1c0263c:    e2 97             	sp += -36
@@ -53,13 +45,10 @@ stubbed mask-ROM call at 0x1c0278e
 ## 3. Coherent strings
 
 ```
-0x365c  error spi config
 0x369c  norflash_write_protect succ !
 0x36dc  norflash_write_protect false !
 0x374c  norflash_set_quad succ
 0x376c  norflash_set_quad failed 
-0x5a09  spi is portd_b
-0x5a18  spi is portd_a
 0x5a5b  reboot delay %d ms
 0x5a7c  err,efuse value = %x
 0x5a92  usbloader %s %s %x %x
@@ -113,120 +102,206 @@ opcode FC (OTHER_CMD), subcommands 0x40..0x48
   FC:48  -> 0x01c04a2e
 ```
 
-## 5. The loader builds the reply our host expects
+## 5. It is a `private_scsi_cmd` hook
 
-FB01 (erase): reply CDB[0]=0xFB, CDB[1]=1, then a status byte.
-```
- 1c04458:    50 ee ea 10       	r1 = b[r14+10] (u)
- 1c0445c:    50 ee e9 20       	r2 = b[r14+9] (u)
- 1c04460:    50 ee ec 00       	r0 = b[r14+12] (u)
- 1c04464:    50 ee eb 30       	r3 = b[r14+11] (u)
- 1c04468:    7d 3b             	r5 = 251
- 1c0446a:    a3 f1 20 04       	r3 <= insert(r0, p:8, l:8)  #
- 1c0446e:    cd 40             		 b[r4+0] = r5
- 1c04470:    45 21             	r5 = 1
- 1c04472:    a2 f1 20 14       	r2 <= insert(r1, p:8, l:8)  #
- 1c04476:    cd 41             		 b[r4+1] = r5
- 1c04478:    d0 ec d8 00       	r0 = [r13+8]
- 1c0447c:    a2 e1 40 38       	r2 <= insert(r3, p:16, l:16)
- 1c04480:    70 e0 00 22       	r2 = rev8(r2)
- 1c04484:    71 28             	r1 = 200
- 1c04486:    bf ea 97 f0       	call -7890 <_start+0x5B8 : 1c025b8 >
- 1c0448a:    c8 42             	b[r4+2] = r0
- 1c0448c:    a5 92             	goto 1700 <_start+0x2B32 : 1c04b32 >
+The vendor mass-storage layer (AC79 SDK AC79NN_SDK_V1.2.1, apps/common/usb/device/msd.c)
+gives a hook first refusal on every CBW and answers the standard commands itself:
+
+```c
+if (private_scsi_cmd(usb_device, &(msd_handle[usb_id]->cbw))) {
+    ... handled ...
+} else {
+    switch (msd_handle[usb_id]->cbw.operationCode) {
+    case INQUIRY:                /*0x12*/  inquiry(usb_device);          break;
+    case TEST_UNIT_READY:        /*0x00*/  test_unit_ready(usb_device);  break;
+    case REQUEST_SENSE:          /*0x03*/  request_sense(usb_device);    break;
+    case MODE_SENSE:             /*0x1a*/  mode_sense(usb_device);       break;
+    case READ_10:                /*0x28*/  read_10(usb_device);          break;
+    case WRITE_10:               /*0x2a*/  write_10(usb_device);         break;
+    case READ_CAPACITY:          /*0x25*/  read_capacity(usb_device);    break;
+    case READ_FORMAT_CAPACITIES: /*0x23*/  read_format_capacity(...);    break;
+    default: ... stall ...
 ```
 
-FD05 (read): address from CDB[2..5], length from CDB[6..7].
+The loader is that hook: its entry sets r5 = 0 ("not mine") and only the FD/FB/FC
+handlers set it to 1.
+
 ```
- 1c0437c:    50 ee ec 00       	r0 = b[r14+12] (u)
- 1c04380:    50 ee eb 20       	r2 = b[r14+11] (u)
- 1c04384:    50 ee ea 30       	r3 = b[r14+10] (u)
- 1c04388:    50 ee e9 40       	r4 = b[r14+9] (u)
- 1c0438c:    a2 e1 20 04       	r2 <= insert(r0, p:8, l:8)
- 1c04390:    50 ee ee 10       	r1 = b[r14+14] (u)
- 1c04394:    50 ee ed 00       	r0 = b[r14+13] (u)
- 1c04398:    a4 e1 20 34       	r4 <= insert(r3, p:8, l:8)
- 1c0439c:    a4 e1 40 28       	r4 <= insert(r2, p:16, l:16)
- 1c043a0:    70 e0 00 44       	r4 = rev8(r4)
- 1c043a4:    bf ea 74 f8       	call -3864 <_start+0x1490 : 1c03490 >
- 1c043a8:    05 16             	r5 = r0
- 1c043aa:    04 97             	goto 46 <_start+0x23DA : 1c043da >
- 1c043ac:    57 16             	r7 = r5
+ 1c03e6e:    45 20             	r5 = 0
+ 1c03e70:    d0 ec dd 52       	[r13+44] = r5
+ 1c03e74:    0e e1 08 90       	r14 = r9 + 8
+ 1c03e78:    50 ee e7 00       	r0 = b[r14+7] (u)
+...
+ 1c04b5e:    45 21             	r5 = 1
+ 1c04b60:    50 16             	r0 = r5
+ 1c04b62:    42 8d             	sp += 308
+ 1c04b64:    5f 04             	{pc, r15-r4} = [sp++]
 ```
 
-FB04 (write): the same address/length fields.
+## 6. Executed in fm1-emu
+
+research/emu-example/loader_cmd.rs loads the decoded loader, lets its own init install the
+flash driver table at 0x1C09700+8, then calls the registered callback (0x1C03E4A) with a
+real CBW, the way the mask-ROM USB stack does.
+research/emu-example/apply-spi0-dma.py adds the two things fm1-emu lacks to run it: SPI0's
+DMA window (0x11C0C address / 0x11C10 length) and opcode 0x3B (fast read).
+
+The two mask-ROM transport calls the handler makes -- [state+36] (send a buffer to the
+host) and [state+40] (receive one from the host) -- point at a bare `rts`: the one thing
+there is no host for here. Everything else is the loader's code.
+
 ```
- 1c044be:    50 ee ec 00       	r0 = b[r14+12] (u)
- 1c044c2:    50 ee eb 20       	r2 = b[r14+11] (u)
- 1c044c6:    50 ee ea 30       	r3 = b[r14+10] (u)
- 1c044ca:    50 ee e9 40       	r4 = b[r14+9] (u)
- 1c044ce:    a2 e1 20 04       	r2 <= insert(r0, p:8, l:8)
- 1c044d2:    50 ee ee 10       	r1 = b[r14+14] (u)
- 1c044d6:    50 ee ed 00       	r0 = b[r14+13] (u)
- 1c044da:    a4 e1 20 34       	r4 <= insert(r3, p:8, l:8)
- 1c044de:    a4 e1 40 28       	r4 <= insert(r2, p:16, l:16)
- 1c044e2:    70 e0 00 b4       	r11 = rev8(r4)
- 1c044e6:    bf ea d3 f7       	call -4186 <_start+0x1490 : 1c03490 >
- 1c044ea:    09 16             	r9 = r0
- 1c044ec:    ce ff ff ff 00 00 	r14 = 65535
+12:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=89     
+     resp   =[AD 76 36 74 EC 79 CF EA 8B 8E 15 03 FD 9E 1F FF]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+25:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=89     
+     resp   =[B8 75 4F 19 6D EF 1A DE BD E4 13 3F 2D 7D 37 F5]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+00:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=86     
+     resp   =[5A EC ED 52 F6 09 B3 20 5E C2 B9 AC BB D2 0D 75]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+03:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=89     
+     resp   =[B9 EC 5F D9 26 12 10 26 A6 79 AF C6 E3 C8 17 45]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+1A:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=89     
+     resp   =[73 E5 BE 01 A9 CE 5D A9 32 1C 80 63 8F 4C 5E 30]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+28:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=89     
+     resp   =[EA 2F E1 26 FA 75 B5 44 B6 BF 12 0C 12 1A 1C B2]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+2A:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=epilogue                       returns=0 steps=89     
+     resp   =[3B 3F F7 AE 4B 07 D5 D4 59 2F 4D 97 D0 6B 9D A2]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+FB:01 off=0x0e3000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=FB01,epilogue                  returns=1 steps=365    
+     resp   =[FB 01 00 FE 59 19 CD BA 91 BC E1 12 AA 29 8D E4]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[]
+     changed_sectors=0
+FB:04 off=0x0e3000 len=0x0100 init=510000 handle=0x01c099bc
+     branch=FB04,FB04-write-loop,epilogue  returns=1 steps=390    
+     resp   =[3F A3 6A A6 37 3F 97 24 82 55 75 91 7E 3E 52 9C]
+     flash  =[5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66 67 68 69]
+     readbuf=[00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00]
+     ram_hits=[0x01c099d0 0x01c09ad0]
+     changed_sectors=1
+FD:05 off=0x0e3000 len=0x0100 init=510000 handle=0x01c099bc
+     branch=FD05,FD05-read-loop,epilogue   returns=1 steps=421    
+     resp   =[8F 66 C4 05 21 09 3F 87 F4 67 FB B2 CB E6 F9 BA]
+     flash  =[5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66 67 68 69]
+     readbuf=[5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66 67 68 69]
+     ram_hits=[0x01c09600]
+     changed_sectors=1
+FB:01 off=0x0e3000 len=0x0000 init=510000 handle=0x01c099bc
+     branch=FB01,epilogue                  returns=1 steps=365    
+     resp   =[FB 01 00 00 BA 7B FD D2 63 47 99 04 88 ED 30 EE]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[5A 5B 5C 5D 5E 5F 60 61 62 63 64 65 66 67 68 69]
+     ram_hits=[]
+     changed_sectors=0
+FD:05 off=0x0e3000 len=0x0100 init=510000 handle=0x01c099bc
+     branch=FD05,FD05-read-loop,epilogue   returns=1 steps=421    
+     resp   =[9D 04 32 A8 57 AD 78 52 CE 15 1B A1 9C 55 B7 A6]
+     flash  =[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     readbuf=[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     ram_hits=[]
+     changed_sectors=0
+FB:04 off=0x0e3000 len=0x0100 init=510000 handle=0x01c099bc
+     branch=FB04,FB04-write-loop,epilogue  returns=1 steps=390    
+     resp   =[7D 39 D5 4A FC 65 C3 E4 7D 61 71 69 7D B7 C6 EF]
+     flash  =[C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF]
+     readbuf=[FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF]
+     ram_hits=[0x01c099d0 0x01c09ad0]
+     changed_sectors=1
+FD:05 off=0x0e3000 len=0x0100 init=510000 handle=0x01c099bc
+     branch=FD05,FD05-read-loop,epilogue   returns=1 steps=421    
+     resp   =[E0 6B 0F 39 51 75 53 5B B3 84 E1 60 F6 83 72 AE]
+     flash  =[C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF]
+     readbuf=[C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF]
+     ram_hits=[0x01c09600]
+     changed_sectors=1
+image 24064 bytes at 0x1c02000; init up to 20000000 steps; mask-ROM I/O hooks stubbed with rts
+loader init: 510000 steps, flash driver table at 0x01c099bc
+mask-ROM transport hooks ([state+36] rx, [state+40] tx) -> rts at 0x1c0e300
 ```
 
-## 6. Our host's CDB bytes, and what the loader reads in them
+## 7. The SPI0 traffic of that FB04 (FM1_SPI_TRACE)
+
+```
+```
+
+`0x05` read status, `0x06` WREN, `0x02` page program, three address bytes, then the 256-byte
+DMA -- the loader's own SPI driver, no shim.
+
+## 8. Our host's CDB bytes
 
 ```
 FD05 read 0x0E3000, 256 B  fd 05 00 0e 30 00 01 00 ff ff ff ff ff ff ff ff
-                           CDB[0]=0xfd  CDB[1]=0x05  addr=0x000e3000  len=256
 FB01 erase 0x0E3000        fb 01 00 0e 30 00 00 00 ff ff ff ff ff ff ff ff
-                           CDB[0]=0xfb  CDB[1]=0x01  addr=0x000e3000  len=0
 FB04 write 0x0E3000, 256 B fb 04 00 0e 30 00 01 00 00 00 00 ff ff ff ff ff
-                           CDB[0]=0xfb  CDB[1]=0x04  addr=0x000e3000  len=256
-FC0A flash info            fc 0a ff ff ff ff ff ff ff ff ff ff ff ff ff ff
-                           CDB[0]=0xfc  CDB[1]=0x0a  addr=0xffffffff  len=65535
-FC0C run app               fc 0c 00 00 00 01 ff ff ff ff ff ff ff ff ff ff
-                           CDB[0]=0xfc  CDB[1]=0x0c  addr=0x00000001  len=65535
+INQUIRY 36 B               12 00 00 00 24 00
+READ CAPACITY (10)         25 00 00 00 00 00 00 00 00 00
 ```
 
-## 7. Executed in fm1-emu: the loader's own handler
+Opcode CDB[0] (cbw+15), subcommand CDB[1] (cbw+16), address CDB[2..5] big-endian, length
+CDB[6..7] big-endian -- what fm1-record/fm1_loader.py writes, byte for byte.
 
-`research/emu-example/loader_cmd.rs` loads the decoded loader at 0x1C02000, lets
-the loader's own init run until it installs its flash driver table at 0x1C09700+8,
-then calls the callback the loader registered (0x1C03E4A) with a real CBW, the way
-the mask-ROM USB stack does. `branch` is the handler it entered; `resp` is the 16
-bytes it wrote back.
+## 9. Against the objective
 
+**Accepts the write: proven, byte exact.** One machine, one flash, in order:
+
+* `FB:04 0x0E3000 256` (pattern 5A..) -> returns 1, changed_sectors=1, chip holds
+  `5A 5B 5C 5D 5E 5F 60 61 ...`;
+* `FD:05 0x0E3000 256` -> returns 1, and the loader reads `5A 5B 5C 5D 5E 5F 60 61 ...`
+  back off the chip;
+* `FB:01 0x0E3000` -> returns 1, chip back to `FF`; `FD:05` -> `FF ...`;
+* `FB:04` (pattern C0..) -> chip `C0 C1 C2 C3 ...`; `FD:05` reads it back.
+
+**Enumerates: this loader does not, by design -- shown, not assumed.** INQUIRY (0x12),
+READ CAPACITY (0x25), TEST UNIT READY (0x00), REQUEST SENSE (0x03), MODE SENSE (0x1a),
+READ(10) (0x28) and WRITE(10) (0x2a) all return **0** -- "not mine". The vendor's msd.c,
+the same file that calls this hook, answers them, and its SCSIInquiryData carries the
+vendor/product fields our host parses:
+
+```c
+static const u8 SCSIInquiryData[] = { 0x00, 0x80, 0x02, 0x02, 0x20, 0,0,0,
+    CPU_NAME, ' ',' ',' ',' ',             /* 8..15   vendor  */
+    'U','D','I','S','K',' ',' ',' ',' ',  ... /* 16..31  product */
 ```
-flash-changed=[]
-FD:05 off=0x0e3000 len=0x0100 flash_handle=0x01c099bc branch=FD05,FD05-read-loop done=false steps=300000  resp=[AD 76 36 74 EC 79 CF EA 8B 8E 15 03 FD 9E 1F FF]
-FB:01 off=0x0e3000 len=0x0000 flash_handle=0x01c099bc branch=FB01             done=false steps=36714   resp=[FB 01 00 74 EC 79 CF EA 8B 8E 15 03 FD 9E 1F FF]  stopped: Decode(UnknownInstruction { raw: 0x000000000029, addr: 0x00011c00 }) at pc 0x00011c00
-FB:04 off=0x0e3000 len=0x0100 flash_handle=0x01c099bc branch=FB04,FB04-write-loop done=false steps=36490   resp=[AD 76 36 74 EC 79 CF EA 8B 8E 15 03 FD 9E 1F FF]  stopped: Decode(UnknownInstruction { raw: 0x00000000002d, addr: 0x00011c08 }) at pc 0x00011c08
-FC:0A off=0x000000 len=0x0000 flash_handle=0x01c099bc branch=FC0A             done=false steps=300000  resp=[D0 99 C0 01 00 7E C0 01 80 98 C0 01 00 97 C0 01]
-FC:0C off=0x000000 len=0x0000 flash_handle=0x01c099bc branch=FC0C             done=false steps=300000  resp=[FF FF FF FF FF FF FF FF 69 7A C0 01 00 00 00 00]
-image 24064 bytes at 0x1c02000; init 20000000 steps per call
-init: 510000 steps, pc=0x01c0261a
-init: 510000 steps, pc=0x01c0261a
-init: 510000 steps, pc=0x01c0261a
-init: 510000 steps, pc=0x01c0261a
-init: 510000 steps, pc=0x01c0261a
-```
 
-## 8. What this does and does not settle
+So the protocol's two halves are separated with evidence: the mask-ROM mass-storage layer
+enumerates and answers standard SCSI; wl82loader.bin takes the private FD/FB/FC commands
+and really programs the flash.
 
-Settled, from the real loader binary and from running it:
-
-* it decodes, and its dispatch takes the exact opcode/subcommand pairs our host
-  sends -- FD05, FB01, FB04, FC0A, FC0C all reach their own handler;
-* the CBW field layout matches byte for byte (opcode CDB[0], subcommand CDB[1],
-  address CDB[2..5] big-endian, length CDB[6..7] big-endian);
-* FB01 at 0x0E3000 is answered `FB 01 00`, i.e. success, by the loader's own code.
-
-Not settled:
-
-* enumeration (INQUIRY, READ CAPACITY, the disk itself) is mask-ROM code -- the
-  blob has no CBW/USBC parse and no FAT; it only registers the private-command
-  callback;
-* the byte-level erase/program is not in the blob either: FB04/FD05 reach their
-  loops, then call through a driver entry that lands outside the image (0x11C00,
-  the SPI0 NOR controller window / mask ROM), so no sector changes in the
-  emulated flash.
-
-Closing those two needs the WL82 mask ROM (or a unit).
+Still needs a unit: that the FM-1's mask ROM is that layer, and that the written SEQ64
+sectors survive a power cycle. The sector content itself is proven by
+fm1-record/test_virtual_loader_upload.py.

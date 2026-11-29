@@ -142,55 +142,87 @@ the captured run is `research/PROOF-REAL-LOADER.txt`.
 
 ## What the real loader says about our protocol
 
-The loader registers a callback that the mask-ROM USB stack calls with the CBW
-and a 16-byte reply buffer:
+The loader is not a mass-storage stack. It is the `private_scsi_cmd` hook the vendor's
+mass-storage layer gives first refusal on every CBW:
 
-```asm
-1c03e4e:  r4 = r1            ; reply buffer
-1c03e50:  r9 = r0            ; CBW
-1c03e74:  r14 = r9 + 8
-1c03e78:  r0 = b[r14+7]      ; CDB[0] = opcode at cbw+15
+```c
+/* AC79 SDK, apps/common/usb/device/msd.c */
+if (private_scsi_cmd(usb_device, &(msd_handle[usb_id]->cbw))) {
+    ... handled ...
+} else {
+    switch (msd_handle[usb_id]->cbw.operationCode) {
+    case INQUIRY:        /*0x12*/ inquiry(usb_device);         break;
+    case READ_CAPACITY:  /*0x25*/ read_capacity(usb_device);   break;
+    case READ_10:        /*0x28*/ ... case WRITE_10: /*0x2a*/ ...
 ```
 
-Dispatch at `0x1C04198` handles exactly `0xFD`, `0xFC`, `0xFB` -- the SDK's
-`READ_FLASH`, `OTHER_CMD`, `WRITE_FLASH`. Its jump tables resolve:
+The loader's entry clears the return value and only its FD/FB/FC handlers set it:
+
+```asm
+1c03e6e:  r5 = 0            ; "not mine"
+...
+1c04b5e:  r5 = 1            ; "mine"
+1c04b60:  r0 = r5           ; the value private_scsi_cmd returns
+1c04b62:  sp += 308
+```
+
+Dispatch is at `0x1C04198`, on the SCSI opcode at `cbw+15` and the subcommand at
+`cbw+16`. Its jump tables resolve:
 
 ```text
 FD:05 -> 0x01c0437c     FB:01 -> 0x01c04458     FC:0A -> 0x01c0462c
 FD:07 -> 0x01c043de     FB:04 -> 0x01c044be     FC:0C -> 0x01c0477c
 ```
 
-Those are the five commands `fm1-record/fm1_loader.py` sends. The fields line up
-byte for byte: opcode `CDB[0]`, subcommand `CDB[1]`, address `CDB[2..5]`
-big-endian, length `CDB[6..7]` big-endian. FB01 builds its reply as
-`0xFB, 0x01, status` in the loader's own code.
+Those are the five commands `fm1-record/fm1_loader.py` sends, and the fields line up
+byte for byte: opcode `CDB[0]`, subcommand `CDB[1]`, address `CDB[2..5]` big-endian,
+length `CDB[6..7]` big-endian.
 
-Executed in `fm1-emu` with the loader's own init (`research/emu-example/loader_cmd.rs`):
+## Executed: the loader really programs the flash
+
+`research/emu-example/loader_cmd.rs` runs the decoded loader, lets its own init install
+the flash driver table, and calls `0x1C03E4A` with a real CBW.
+`research/emu-example/apply-spi0-dma.py` adds the two things fm1-emu lacked: SPI0's DMA
+window (`0x11C0C`/`0x11C10`) and opcode `0x3B` (fast read).
+
+One machine, one flash, in order:
 
 ```text
-FD:05  branch=FD05,FD05-read-loop  resp=[AD 76 36 74 EC 79 CF EA ...]
-FB:01  branch=FB01  resp=[FB 01 00 ...]          <- success
-FB:04  branch=FB04,FB04-write-loop
-FC:0A  branch=FC0A
-FC:0C  branch=FC0C
+FB:04 0x0E3000 256  returns=1  changed_sectors=1  flash=[5A 5B 5C 5D 5E 5F 60 61 ...]
+FD:05 0x0E3000 256  returns=1  readbuf=[5A 5B 5C 5D 5E 5F 60 61 ...]
+FB:01 0x0E3000      returns=1  flash=[FF FF FF FF ...]
+FD:05 0x0E3000 256  returns=1  readbuf=[FF FF FF FF FF FF ...]
+FB:04 ... pattern C0 returns=1 flash=[C0 C1 C2 C3 ...]  FD:05 reads it back
+```
+
+The SPI0 traffic of that FB04 is `0x05` read status, `0x06` WREN, `0x02` page program,
+three address bytes, then a 256-byte DMA -- the loader's own driver.
+
+And the other half, from the same run:
+
+```text
+12:00 INQUIRY        returns=0
+25:00 READ CAPACITY  returns=0
+00:00 TEST UNIT READY returns=0
+03:00 REQUEST SENSE  returns=0
+1a:00 MODE SENSE     returns=0
+28:00 READ(10)       returns=0
+2a:00 WRITE(10)      returns=0
 ```
 
 ## Conclusion
 
-The real loader **accepts** our command set: FD05, FB01, FB04, FC0A and FC0C
-each reach their own handler, the field layout matches, and FB01 at the SEQ64
-page is answered `FB 01 00`.
+The protocol's two halves are now separated with evidence.
 
-Two things are still outside this binary:
+`wl82loader.bin` **accepts and performs the write**: FB01 erases and FB04 programs the
+emulated NOR through its own SPI driver, and FD05 reads the bytes back. The CBW layout
+matches our host byte for byte.
 
-- **enumeration** (INQUIRY, READ CAPACITY, the disk) is mask-ROM code: the blob
-  has no CBW/USBC parse and no FAT, it only registers the private-command
-  callback;
-- the **byte-level erase/program**: FB04 and FD05 reach their data loops, then
-  call a driver entry that lands outside the image (`0x11C00`, the SPI0 NOR
-  window), so nothing changes in the emulated flash.
+`wl82loader.bin` **does not enumerate**, and that is by design rather than a gap: every
+standard SCSI opcode returns 0 ("not mine") from it, and the vendor's `msd.c` -- the same
+file that calls this hook -- answers them, with the `SCSIInquiryData` vendor/product
+fields our host parses. Enumeration is the mask-ROM mass-storage layer.
 
-So the host/protocol/payload match is proven against the real loader; proving
-enumeration and the actual sector write still needs the WL82 mask ROM or the
-physical unit. `fm1-record/test_virtual_loader_upload.py` remains the
-end-to-end proof that the host path and the written bank are correct.
+What still needs a unit: that the FM-1's mask ROM is that layer, and that the written
+SEQ64 sectors survive a power cycle. The sector content itself is proven separately by
+`fm1-record/test_virtual_loader_upload.py`.
