@@ -210,19 +210,53 @@ And the other half, from the same run:
 2a:00 WRITE(10)      returns=0
 ```
 
+## The hook contract, from the protocol notes
+
+`research/jl-uboot-tool/docs/usb-loader-v2.md` was written from hardware use of these
+chips. It gives the arglist the Boot ROM hands a loaded image, the hook signature and the
+return rule -- and all three match the blob:
+
+```c
+struct jl_loader_args {
+  void (*msd_send)(void *, int);                 /* -> [state+36] */
+  void (*msd_recv)(void *, int);                 /* -> [state+40] */
+  int (**msd_hook)(struct usb_msc_cbw *, void *);
+  uint32_t arg; uint32_t wtw;
+};
+/* "The code may then setup a MSC command hook, which will receive all commands
+   *first*, and then if the hook returned a nonzero, then the command won't be
+   processed by the UBOOT implementation." */
+int my_hook(struct usb_msc_cbw *cbw, uint8_t *pbuff) { switch (cbw->cb[0]) { ...
+```
+
+It also says the second argument is "a small temporary buffer (usually 64 bytes long)",
+and that "the UBOOT1.00 variant is provided by the on-chip Boot ROM".
+
 ## Conclusion
 
-The protocol's two halves are now separated with evidence.
+**The write is proven.** FB01 erases and FB04 programs the emulated NOR through the
+loader's own SPI driver (WREN, page program, address, DMA), and FD05 reads the bytes back
+byte-exact. The CBW layout our host writes is the layout the loader decodes.
 
-`wl82loader.bin` **accepts and performs the write**: FB01 erases and FB04 programs the
-emulated NOR through its own SPI driver, and FD05 reads the bytes back. The CBW layout
-matches our host byte for byte.
+**Enumeration is not proven, and cannot be from what is here.** The executed loader
+returns 0 ("not mine") for INQUIRY, READ CAPACITY, TEST UNIT READY, REQUEST SENSE,
+MODE SENSE, READ(10) and WRITE(10) -- it answers none of them, and no 36-byte INQUIRY
+reply exists in this repository. The protocol notes say the enumerator is the on-chip
+Boot ROM, which is consistent with every measurement and explains why the host installs a
+loader at all, but that is documentation, not execution.
 
-`wl82loader.bin` **does not enumerate**, and that is by design rather than a gap: every
-standard SCSI opcode returns 0 ("not mine") from it, and the vendor's `msd.c` -- the same
-file that calls this hook -- answers them, with the `SCSIInquiryData` vendor/product
-fields our host parses. Enumeration is the mask-ROM mass-storage layer.
+No artifact carries the enumerator:
 
-What still needs a unit: that the FM-1's mask ROM is that layer, and that the written
-SEQ64 sectors survive a power cycle. The sector content itself is proven separately by
-`fm1-record/test_virtual_loader_upload.py`.
+```text
+XIP image             no 'USBC', 'USBS', 'UDISK', 'INQUIRY', 'WL82', 'UBOOT'
+FM-1-V16.fwsc package no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
+flash/ram dumps       no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
+```
+
+The AC79 SDK's `msd.c` is app-side source that is not in the FM-1 image and was never
+built for pi32v2 or run here.
+
+So the enumeration clause needs the unit. The shortest test is one INQUIRY (`0x12`, 36
+bytes) and one READ CAPACITY (`0x25`) against the loader-mode device, checking bytes
+8..15 = `WL82` and 16..31 = `UBOOT1.00`/`UDISK` -- which is what
+`fm1_upload.py --device --dump-bank` does before it reads the bank.

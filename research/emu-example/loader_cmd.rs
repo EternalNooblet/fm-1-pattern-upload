@@ -15,7 +15,10 @@ use fm1_soc::machine::{Machine, Options};
 
 const HANDLER: u32 = 0x1C03E4A;
 const CBW: u32 = 0x1C0D000;
+/// The hook's second argument: the protocol documentation says "a small temporary
+/// buffer (usually 64 bytes long)".
 const RESP: u32 = 0x1C0D200;
+const RESP_LEN: u32 = 64;
 const SP0: u32 = 0x1C0D404;
 /// `r0 = r5; sp += 308; {pc, r15-r4} = [sp++]`. At 0x1C04B62 r0 is the return value:
 /// 1 = "this is my command", 0 = "not mine, let the SCSI layer answer it".
@@ -157,7 +160,7 @@ fn main() {
         for (i, b) in len.to_be_bytes().iter().enumerate() {
             m.soc.write8(CBW + 21 + i as u32, *b);
         }
-        for i in 0..0x40u32 {
+        for i in 0..RESP_LEN {
             m.soc.write8(RESP + i, 0xEE);
         }
 

@@ -138,17 +138,45 @@ handlers set it to 1.
  1c04b64:    5f 04             	{pc, r15-r4} = [sp++]
 ```
 
+## 5b. The same ABI, from jl-uboot-tool's protocol notes
+
+research/jl-uboot-tool/docs/usb-loader-v2.md documents UBOOT mode from hardware use.
+It gives the arglist the Boot ROM passes to a loaded image, the hook signature, and the
+return rule -- all three match what the blob does:
+
+```c
+struct jl_loader_args {
+  void (*msd_send)(void *, int);                    /* -> [state+36] */
+  void (*msd_recv)(void *, int);                    /* -> [state+40] */
+  int (**msd_hook)(struct usb_msc_cbw *, void *);
+  uint32_t arg; uint32_t wtw;
+};
+/* "The code may then setup a MSC command hook, which will receive all commands
+   *first*, and then if the hook returned a nonzero, then the command won't be
+   processed by the UBOOT implementation." */
+int my_hook(struct usb_msc_cbw *cbw, uint8_t *pbuff) { switch (cbw->cb[0]) { ...
+```
+
+The notes also say the hook's second argument is "a small temporary buffer (usually 64
+bytes long)", which is what the harness passes. And:
+
+```text
+docs/usb-loader-v2.md: "The UBOOT1.00 variant is provided by the on-chip Boot ROM"
+docs/what-is-uboot.md: "the chip under UBOOT mode ... will show up as a disk like
+                         'BR17 UBOOT1.00', 'BR21 UBOOT1.00', ..."
+```
+
 ## 6. Executed in fm1-emu
 
 research/emu-example/loader_cmd.rs loads the decoded loader, lets its own init install the
 flash driver table at 0x1C09700+8, then calls the registered callback (0x1C03E4A) with a
-real CBW, the way the mask-ROM USB stack does.
-research/emu-example/apply-spi0-dma.py adds the two things fm1-emu lacks to run it: SPI0's
-DMA window (0x11C0C address / 0x11C10 length) and opcode 0x3B (fast read).
+real CBW and a 64-byte buffer, the way the Boot ROM's hook call does.
+research/emu-example/apply-spi0-dma.py adds the two things fm1-emu lacks: SPI0's DMA
+window (0x11C0C address / 0x11C10 length) and opcode 0x3B (fast read).
 
-The two mask-ROM transport calls the handler makes -- [state+36] (send a buffer to the
-host) and [state+40] (receive one from the host) -- point at a bare `rts`: the one thing
-there is no host for here. Everything else is the loader's code.
+The two Boot-ROM transport calls the handler makes -- [state+36] (msd_send) and
+[state+40] (msd_recv) -- point at a bare `rts`, the one thing there is no host for here.
+Everything else is the loader's code.
 
 ```
 12:00 off=0x000000 len=0x0000 init=510000 handle=0x01c099bc
@@ -262,6 +290,37 @@ mask-ROM transport hooks ([state+36] rx, [state+40] tx) -> rts at 0x1c0e300
 `0x05` read status, `0x06` WREN, `0x02` page program, three address bytes, then the 256-byte
 DMA -- the loader's own SPI driver, no shim.
 
+## 7b. Why 0x3B has two dummy bytes (not hand-tuned)
+
+The loader's own read sequence, from FM1_SPI_TRACE on an FD05:
+
+```
+spi[0x8] <- 0x003b
+spi[0x0] <- 0xc029
+spi[0x0] <- 0x0029
+spi[0x8] <- 0x000e
+spi[0x0] <- 0xc029
+spi[0x0] <- 0x0029
+spi[0x8] <- 0x0030
+spi[0x0] <- 0xc029
+spi[0x0] <- 0x0029
+spi[0x8] <- 0x0000
+spi[0x0] <- 0xc029
+spi[0x0] <- 0x1029
+spi[0x0] <- 0x1029
+spi[0x0] <- 0x1021
+spi[0x0] <- 0x1421
+spi dma addr<-0x1c0d260
+spi dma addr=0x1c0d260 n=2 con=0x1421
+spi[0x0] <- 0xd421
+spi[0x0] <- 0x1021
+spi[0x0] <- 0x1029
+```
+
+The loader sends 0x3B, the three address bytes, then **itself** DMAs a 2-byte scratch
+buffer and only then the 256 data bytes. The two dummy bytes in the emulator's model are
+that same number, read off the loader -- not adjusted to make the data line up.
+
 ## 8. Our host's CDB bytes
 
 ```
@@ -277,31 +336,47 @@ CDB[6..7] big-endian -- what fm1-record/fm1_loader.py writes, byte for byte.
 
 ## 9. Against the objective
 
-**Accepts the write: proven, byte exact.** One machine, one flash, in order:
+### Clause 1 -- accepts the write: proven, byte exact
+
+One machine, one flash, in order:
 
 * `FB:04 0x0E3000 256` (pattern 5A..) -> returns 1, changed_sectors=1, chip holds
   `5A 5B 5C 5D 5E 5F 60 61 ...`;
 * `FD:05 0x0E3000 256` -> returns 1, and the loader reads `5A 5B 5C 5D 5E 5F 60 61 ...`
-  back off the chip;
+  back off the chip into its own buffer;
 * `FB:01 0x0E3000` -> returns 1, chip back to `FF`; `FD:05` -> `FF ...`;
 * `FB:04` (pattern C0..) -> chip `C0 C1 C2 C3 ...`; `FD:05` reads it back.
 
-**Enumerates: this loader does not, by design -- shown, not assumed.** INQUIRY (0x12),
-READ CAPACITY (0x25), TEST UNIT READY (0x00), REQUEST SENSE (0x03), MODE SENSE (0x1a),
-READ(10) (0x28) and WRITE(10) (0x2a) all return **0** -- "not mine". The vendor's msd.c,
-the same file that calls this hook, answers them, and its SCSIInquiryData carries the
-vendor/product fields our host parses:
+The CBW layout our host writes is the layout the loader decodes.
 
-```c
-static const u8 SCSIInquiryData[] = { 0x00, 0x80, 0x02, 0x02, 0x20, 0,0,0,
-    CPU_NAME, ' ',' ',' ',' ',             /* 8..15   vendor  */
-    'U','D','I','S','K',' ',' ',' ',' ',  ... /* 16..31  product */
+### Clause 2 -- enumerates: NOT proven, and not provable from these artifacts
+
+Measured: the executed loader returns **0** ("not mine") for INQUIRY (0x12),
+READ CAPACITY (0x25), TEST UNIT READY (0x00), REQUEST SENSE (0x03), MODE SENSE (0x1a),
+READ(10) (0x28) and WRITE(10) (0x2a). It does not answer any of them, and no 36-byte
+INQUIRY reply was produced.
+
+What is *documented* rather than executed: jl-uboot-tool (an independent tool used against
+these chips) states the UBOOT1.00 enumerator is the on-chip Boot ROM and that a hook
+returning nonzero suppresses the UBOOT's own handling. That is consistent with every
+measurement above, and it is the reason the host sends FB06/FB08 to install a loader at
+all. It is not, by itself, execution of the enumerator.
+
+What is absent: no artifact here contains it.
+
+```text
+XIP image             no 'USBC', 'USBS', 'UDISK', 'INQUIRY', 'WL82', 'UBOOT'
+FM-1-V16.fwsc package no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
+flash/ram dumps       no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
 ```
 
-So the protocol's two halves are separated with evidence: the mask-ROM mass-storage layer
-enumerates and answers standard SCSI; wl82loader.bin takes the private FD/FB/FC commands
-and really programs the flash.
+The enumerator is mask ROM: not in the firmware package, not in the loader blob, not in
+any dump. The AC79 SDK's msd.c is *app-side* source that is not in the FM-1 image
+(no MSD strings in the XIP image) and was never built for pi32v2 or run here; citing it
+shows the protocol family only, not what the FM-1's ROM does.
 
-Still needs a unit: that the FM-1's mask ROM is that layer, and that the written SEQ64
-sectors survive a power cycle. The sector content itself is proven by
-fm1-record/test_virtual_loader_upload.py.
+**So clause 2 cannot be discharged without the unit.** The shortest test on hardware is
+one INQUIRY (0x12, 36 bytes) and one READ CAPACITY (0x25) to the loader-mode device,
+checking bytes 8..15 = "WL82" and 16..31 = "UBOOT1.00"/"UDISK" against what
+fm1_loader.py's identify() parses. `fm1_upload.py --device --dump-bank` does exactly that
+and then reads the bank.
