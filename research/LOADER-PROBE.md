@@ -77,6 +77,39 @@ accepts INQUIRY, FD05, FB01, FB04 and FC0C.
    That is the OTA update loader at `0x1C0A800`, not the mass-storage RAM
    loader, so it does not answer the INQUIRY/FD05/FB01/FB04/FC0C question.
 
+## JieLi AC79 SDK check
+
+The JieLi `fw-AC79_AIoT_SDK` tree (`AC79NN_SDK_V1.2.1_2023-12-13`) was fetched.
+It contains another loader binary:
+
+```
+cpu/wl82/tools/wl82loader.bin
+sha256 d9de9f1c81a3bb52998e5bced678f0ca851223014a7d43965b03f0719a44eb55
+size   30720
+```
+
+Decoded with the same MengLi cipher it starts like the FM-1 blob. Running it in
+`fm1-emu` at `0x1C02000` and `0x1C06000` gave:
+
+```
+halt: Decode(UnknownInstruction {
+    raw: 0x00000000ffff,
+    addr: 0x00050004
+}) at pc 0x00050004
+```
+
+That is another unmapped/packed entry, not a USB MSC response.
+
+The SDK's `apps/common/usb/device/msd_upgrade.c` is the **application's**
+`private_scsi_cmd`: for FB/FD/FC it calls `go_mask_usb_updata()` and resets into
+the mask-ROM update mode. It is not the RAM loader's command handler. The SDK
+tree has no source for `wl82loader.bin` and no decompressor for its body;
+`uboot_lz4.exe` is the uboot packer, and `loader_tools/sdk.elf` is the SD
+loader (`AC79NN SD_LOADER`), not the USB loader.
+
+So the SDK confirms the protocol family but does not provide the unpacked
+loader or its decompressor.
+
 ## Conclusion
 
 The actual loader cannot be executed faithfully in the current emulator
