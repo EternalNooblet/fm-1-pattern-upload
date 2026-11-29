@@ -34,3 +34,6 @@ __pycache__/
 /research/extract_ota_loader.py
 /research/jluboottool.py
 /research/jlcipher.py
+
+# JieLi SDK reference downloads
+/research/sdk_*
