@@ -49,7 +49,31 @@ Official V16 (`FM-1_016`, SHA-256
 was run in `fm1-emu`. A valid two-part `F0 43 00 7D 20 …` pattern write was sent
 over the emulated USB-MIDI port. The device sent no reply and nothing changed.
 
-## 3. What stock V16 does support: MIDI recording
+## 3. Stock V16 pattern storage (`SEQ64`)
+
+Stock V16 writes the 16 patterns to the `SEQ64` flash partition at
+`0x0DA000`. The live bank is a 32968-byte file at `0x0E3000`:
+
+```
+0x0E3000  20-byte header: "D7Q4", version 2, length 0x80b4,
+          CRC32(data), CRC32(first 16 header bytes)
+0x0E3014  32768 bytes: 16 patterns x 64 steps x 32 bytes (plain)
+0x0EB014  180-byte settings tail (gate/swing/rate/length/preset/tempo/...)
+```
+
+A step is 32 bytes: notes `+0..8`, rate `+10`, note-end list `+11..`,
+velocities `+20..28`, note count `+30`, end count `+31`. An empty step is a
+true rest. A note held across steps puts its pitch in the end list of the step
+where it ends.
+
+The 180-byte tail is the per-pattern settings block. It can be copied from the
+device and patched in place.
+
+This is the format `fm1-record/seq64.py` and `fm1-record/fm1_upload.py` use.
+A patched flash image with this file boots in official V16 and loads the exact
+notes, rests, chords and held notes.
+
+## 3a. What stock V16 does at runtime
 
 With SEQ open and REC armed, incoming notes are recorded into the selected
 pattern. Each note or chord release advances one step.
@@ -64,27 +88,18 @@ Measured on V16 in `fm1-emu`:
 - Bare note-off is ignored.
 - CC 120/123/64 do not create rests.
 - The recorder is not driven by MIDI clock; it advances on note/chord release.
+- Entering SEQ causes the firmware to write the `SEQ64` bank; a normal
+  power-off/SEQ exit did not, in the emulator, save a recorded pattern without
+  the panel SAVE flow.
 
-Current-pattern RAM in the emulator:
+The recorder is still the fallback (`fm1-record/fm1_record.py`). The true
+upload path writes `SEQ64` directly and does not need REC/SAVE.
 
-```
-0x01C1F1B8, 32 bytes per step (up to 64 steps)
-+0..8   notes (0xFF = empty)
-+10     rate / note value
-+11..   note-end list
-+20..28 velocities
-+30     note count
-+31     end count / flags
-```
+## 4. Rest limitation (recorder only)
 
-A watchpoint showed the recorder writing at PC `0x02010D84`.
-
-## 4. Rest limitation
-
-There is no working rest message. The tool uses MIDI note 28 at velocity 1 as a
-filler. It is quiet but not silent (about −25 dB versus velocity 100 on the
-test patch). True rests currently require clearing the filler steps on the
-panel or using `--no-rests` and adding rests manually.
+The stock **recorder** has no rest message. The fallback `fm1_record.py` uses
+MIDI note 28 at velocity 1 as a filler. The true upload path does not have this
+limitation: an empty step in `SEQ64` is a real rest.
 
 ## 5. Reproducing
 
@@ -98,9 +113,20 @@ Run:
 ```sh
 cd fm1-record
 FM1_V16=/path/to/FM-1.fwsc FM1_LIVE=/path/to/fm1-live \
+  python3 test_seq64_emulator.py
+python3 test_loader_protocol.py
+python3 test_bot_transport.py
+FM1_V16=/path/to/FM-1.fwsc FM1_LIVE=/path/to/fm1-live \
   python3 test_v16_emulator.py --length 16
 FM1_V16=/path/to/FM-1.fwsc FM1_LIVE=/path/to/fm1-live \
   python3 test_v16_emulator.py --length 64
+```
+
+Hardware, plug USB and power on:
+
+```sh
+python3 fm1_upload.py --device --dump-bank current-bank.bin
+python3 fm1_upload.py --device --pattern 1 patterns/rests.json
 ```
 
 ## 6. Tools and prior work
@@ -110,6 +136,9 @@ FM1_V16=/path/to/FM-1.fwsc FM1_LIVE=/path/to/fm1-live \
 - fm1-emu: https://github.com/joakimeriksson/fm1-emu
 - AL-255 FM-1-RE: https://github.com/AL-255/FM-1-RE
 - benny-sparra FM-1 research: https://github.com/benny-sparra/fm1-dx7-patch-importer
+- fm1-backup-restore: https://github.com/workeffortwaste/fm1-backup-restore
+  (WL82 loader/BOT protocol and `wl82loader.bin`, SHA-256
+  `d41da6126760c9d66660bcc0cac8d27d221806c5e369a8036921efe68dca5376`)
 
 Note on REA: its raw-binary provider supports 6502, x86, x86-64, ARM, ARM64 and
 m68k, not JieLi pi32v2. Firmware code was inspected with `fm1-emu --list` (and

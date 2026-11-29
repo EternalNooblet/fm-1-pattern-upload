@@ -18,3 +18,13 @@ __pycache__/
 
 # Third-party reference downloads
 /research/fm1_ota.py
+
+# Local bank backups and generated pattern files
+/fm1-record/fm1-bank-*.bin
+/fm1-record/*.seq64
+
+# Third-party reference downloads (docs/source)
+/research/*.pdf
+/research/*.html
+/research/fm1_open_webupdate.js
+/research/fm1open_transfer.c

@@ -1,0 +1,18 @@
+{
+  "name": "true rests",
+  "length": 8,
+  "rate": 5,
+  "tempo": 120,
+  "gate": 80,
+  "swing": 50,
+  "steps": [
+    {"notes": [72], "velocity": 100},
+    {"notes": []},
+    {"notes": [65, 69], "velocity": 90},
+    {"notes": []},
+    {"notes": [60], "velocity": 70},
+    {"notes": []},
+    {"notes": [64], "velocity": 60},
+    {"notes": []}
+  ]
+}

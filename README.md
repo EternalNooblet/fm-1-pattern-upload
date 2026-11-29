@@ -1,43 +1,73 @@
 # FM-1 pattern upload research
 
-Investigating how to get sequencer patterns into an M-VAVE FM-1 while keeping
-M-VAVE's official firmware.
+Getting sequencer patterns into an M-VAVE FM-1 while keeping M-VAVE's official
+V16 firmware.
 
-The short answer so far:
+## Result
 
-- **Virtual-FM-1's pattern upload is FM-1+VA-only.** It uses baud girl's
-  `F0 43 00 7D 20/21/22` SysEx commands, which stock firmware does not have.
-- **Stock V16 has no pattern upload or readback.**
-- **Stock V16 does have a MIDI step recorder.** With SEQ open and REC armed,
-  each note/chord release advances one pattern step. `fm1-record/` drives that
-  recorder from a pattern file.
+Virtual-FM-1's pattern upload uses baud girl's FM-1+VA SysEx, which stock
+firmware does not have. Stock V16 instead writes patterns to a `SEQ64` flash
+bank. That bank is now decoded and a tool can replace it directly:
+
+- `fm1-record/fm1_upload.py` — reads the FM-1's own `SEQ64` bank, patches a
+  pattern, rewrites both CRC32s, writes only the pattern-bank sectors, verifies
+  and resets the device.
+- No REC and no SAVE are needed. True rests, chords and held notes work.
+- The pattern file format and a patched flash image are tested end-to-end
+  against official V16 in `fm1-emu`.
+- The final USB-loader write is implemented from the tested WL82 protocol and
+  needs its first run on a physical unit.
+
+There is also a fallback: `fm1-record/fm1_record.py` drives the stock
+recorder over MIDI (SEQ/REC/SAVE, filler-note rests).
+
+## SEQ64 format
+
+```
+flash 0x0DA000  SEQ64 partition
+      0x0E3000  D7Q4 file header (20 bytes)
+      0x0E3014  16 x 64 x 32-byte steps (32768 bytes, plain)
+      0x0EB014  180-byte settings tail
+```
+
+Header: `44 37 51 34`, version 2, length `0x80b4`, CRC32 of the 32948-byte
+data, CRC32 of the first 16 header bytes.
+
+A step: notes at `+0..8`, rate at `+10`, note-end list at `+11..`, velocities
+at `+20..28`, note count at `+30`, end count at `+31`.
+
+## Quick start
+
+Headless verification, no hardware:
+
+```sh
+cd fm1-record
+python3 test_seq64_emulator.py
+python3 test_loader_protocol.py
+python3 test_bot_transport.py
+python3 test_v16_emulator.py --length 16
+```
+
+All pass.
+
+Hardware, plug USB and power on:
+
+```sh
+cd fm1-record
+python3 fm1_upload.py --device --dump-bank current-bank.bin   # safe read
+python3 fm1_upload.py --device --pattern 1 patterns/rests.json
+```
+
+After the reboot, press SEQ to see the pattern. See `fm1-record/README.md`
+for requirements, safety and recovery.
 
 ## What is here
 
 | Path | Contents |
 |---|---|
-| `fm1-record/` | The stock-compatible recorder tool, tests and usage notes |
-| `research/fm1usb.py` | Small helper for the FM-1's packed SysEx experiments |
-| `research/README.md` | Findings, evidence and reproduction notes |
-
-## Quick start
-
-Headless test against official V16 in `fm1-emu`:
-
-```sh
-cd fm1-record
-python3 test_v16_emulator.py --length 16
-python3 test_v16_emulator.py --length 64
-```
-
-Both tests pass. They verify the notes, chords, velocities and filler rests the
-stock recorder wrote into the pattern RAM.
-
-On a physical FM-1, see `fm1-record/README.md`. The short version:
-
-1. SEQ → select pattern → set Steps → REC.
-2. `python3 fm1_record.py --port "FM-1" patterns/demo.json`
-3. REC to stop, then SAVE → Pattern.
+| `fm1-record/` | true upload tool, fallback recorder, tests and docs |
+| `research/fm1usb.py` | helper for packed SysEx experiments |
+| `research/README.md` | findings, evidence and reproduction notes |
 
 ## Excluded from this repo
 
