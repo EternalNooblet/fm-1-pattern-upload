@@ -13,7 +13,8 @@ There are two independent paths:
 `fm1_upload.py` is the full-upload path. It is tested end-to-end offline
 against official V16 in `fm1-emu`; the final USB-loader write is implemented
 from the tested `fm1-backup-restore` WL82 protocol and still needs its first
-run on a physical unit.
+run on a physical unit. See [`HARDWARE-TEST.md`](HARDWARE-TEST.md) for the
+safe first-run checklist.
 
 ---
 
