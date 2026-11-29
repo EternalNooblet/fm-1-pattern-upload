@@ -152,7 +152,9 @@ and the SEQ screen shows steps 1/3/5/7 filled, Steps 8.
 The virtual device implements the documented JieLi WL82 v2 protocol (the same
 one `fm1-backup-restore` uses on FM-1 hardware). The remaining physical-only
 unknown is the stock loader's implementation of that protocol, not the host
-tool, the bank format or the write sequence.
+tool, the bank format or the write sequence. See
+[`LOADER-PROBE.md`](LOADER-PROBE.md) for the attempt to run the real
+`wl82loader.bin`; it needs the WL82 mask-ROM decompressor or a physical unit.
 
 ## 6. Tools and prior work
 

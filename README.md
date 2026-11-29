@@ -20,7 +20,8 @@ bank. That bank is now decoded and a tool can replace it directly:
   the bank is written and verified, and the resulting flash boots V16 with the
   expected pattern.
 - The final physical-unit run is still pending; the tool's protocol and payload
-  are proven.
+  are proven. Running the real `wl82loader.bin` itself needs the WL82 mask-ROM
+  decompressor (see `research/LOADER-PROBE.md`).
 
 There is also a fallback: `fm1-record/fm1_record.py` drives the stock
 recorder over MIDI (SEQ/REC/SAVE, filler-note rests).
