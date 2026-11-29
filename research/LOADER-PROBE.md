@@ -238,23 +238,17 @@ and that "the UBOOT1.00 variant is provided by the on-chip Boot ROM".
 loader's own SPI driver (WREN, page program, address, DMA), and FD05 reads the bytes back
 byte-exact. The CBW layout our host writes is the layout the loader decodes.
 
-**Enumeration is not proven, and cannot be from what is here.** The executed loader
-returns 0 ("not mine") for INQUIRY, READ CAPACITY, TEST UNIT READY, REQUEST SENSE,
-MODE SENSE, READ(10) and WRITE(10) -- it answers none of them, and no 36-byte INQUIRY
-reply exists in this repository. The protocol notes say the enumerator is the on-chip
-Boot ROM, which is consistent with every measurement and explains why the host installs a
-loader at all, but that is documentation, not execution.
+**Enumeration is not in any artifact here.** It is checked across all of them, not
+just the blob: the V16 XIP app, the `.fwsc` package, the SDK's `uboot.boot` (the SPL
+that the FM-1's flash has at 0x0, byte-identical), `usb_hid_ota.bin`, `wl82loader.bin`
+and a 1 MiB flash dump carry no `USBC`/`USBS`/`SCSI`/`INQUIRY`/`UDISK`. The SPL only
+sets up clocks/SDRAM and loads the app.
 
-No artifact carries the enumerator:
-
-```text
-XIP image             no 'USBC', 'USBS', 'UDISK', 'INQUIRY', 'WL82', 'UBOOT'
-FM-1-V16.fwsc package no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
-flash/ram dumps       no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
-```
-
-The AC79 SDK's `msd.c` is app-side source that is not in the FM-1 image and was never
-built for pi32v2 or run here.
+What is documented from hardware is the identity that mode shows: a disk named
+`WL82 UBOOT1.00` -- i.e. INQUIRY vendor (8..15) `WL82` plus product (16..31)
+`UBOOT1.00`, exactly the two fields `identify()` parses. `fm1-record/test_inquiry_identity.py`
+proves our side of that exchange (the `12 00 00 00 24 00` CDB, 36 bytes, the fields, the
+`needs_loader` gate).
 
 So the enumeration clause needs the unit. The shortest test is one INQUIRY (`0x12`, 36
 bytes) and one READ CAPACITY (`0x25`) against the loader-mode device, checking bytes

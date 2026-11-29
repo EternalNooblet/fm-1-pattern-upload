@@ -349,34 +349,53 @@ One machine, one flash, in order:
 
 The CBW layout our host writes is the layout the loader decodes.
 
-### Clause 2 -- enumerates: NOT proven, and not provable from these artifacts
+### Clause 2 -- enumerates: not in any artifact, and the host side is proven
 
-Measured: the executed loader returns **0** ("not mine") for INQUIRY (0x12),
-READ CAPACITY (0x25), TEST UNIT READY (0x00), REQUEST SENSE (0x03), MODE SENSE (0x1a),
-READ(10) (0x28) and WRITE(10) (0x2a). It does not answer any of them, and no 36-byte
-INQUIRY reply was produced.
-
-What is *documented* rather than executed: jl-uboot-tool (an independent tool used against
-these chips) states the UBOOT1.00 enumerator is the on-chip Boot ROM and that a hook
-returning nonzero suppresses the UBOOT's own handling. That is consistent with every
-measurement above, and it is the reason the host sends FB06/FB08 to install a loader at
-all. It is not, by itself, execution of the enumerator.
-
-What is absent: no artifact here contains it.
+The enumerator is the SoC's mask-ROM download mode. Every artifact on hand was
+checked for it, not just the loader blob:
 
 ```text
-XIP image             no 'USBC', 'USBS', 'UDISK', 'INQUIRY', 'WL82', 'UBOOT'
-FM-1-V16.fwsc package no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
-flash/ram dumps       no 'UBOOT1.00', 'UBOOT2.00', 'UDISK'
+artifact                                   has a SCSI/MSC enumerator?
+research/fm1-v16-xip.bin     (app, 675840) no USBC/USBS/UDISK/INQUIRY
+research/FM-1-V16.fwsc       (package)     no UBOOT1.00/UDISK
+sdk_uboot.boot               (SPL, 14520)  no SCSI/INQUIRY; its strings are
+                                           SYS_CLK/SDRAM_*/app_dir_head/
+                                           usb_update_mode/UARTUPDATE
+usb_hid_ota.bin              (23,324)      no USBC/USBS/UDISK/INQUIRY
+research/wl82loader.bin      (24,064)      no USBC/USBS; private hook only
+research/flash-a.bin         (1 MiB dump)  no USBC/USBS/SCSI/INQUIRY/Mass/WL82
 ```
 
-The enumerator is mask ROM: not in the firmware package, not in the loader blob, not in
-any dump. The AC79 SDK's msd.c is *app-side* source that is not in the FM-1 image
-(no MSD strings in the XIP image) and was never built for pi32v2 or run here; citing it
-shows the protocol family only, not what the FM-1's ROM does.
+The FM-1's flash boot stage (`AC791N_STORY` at 0x0) is byte-identical to the SDK's
+`cpu/wl82/tools/uboot.boot` (AL-255). That SPL only sets up clocks/SDRAM and loads
+the app; it has no mass-storage code. jl-uboot-tool lists WL82/AC791N as "unknown"
+and ships no ROM image, and no public AC791N mask-ROM dump was found.
 
-**So clause 2 cannot be discharged without the unit.** The shortest test on hardware is
-one INQUIRY (0x12, 36 bytes) and one READ CAPACITY (0x25) to the loader-mode device,
-checking bytes 8..15 = "WL82" and 16..31 = "UBOOT1.00"/"UDISK" against what
-fm1_loader.py's identify() parses. `fm1_upload.py --device --dump-bank` does exactly that
-and then reads the bank.
+What *is* documented from hardware, independently, three times over: that mode shows
+up as a disk named `WL82 UBOOT1.00` (MvaveFM1Unbricker UNBRICK-GUIDE, fm1-custom-fw,
+the r/unbrick guides). A USB mass-storage disk's host-visible name is the INQUIRY
+vendor field (bytes 8..15) followed by the product field (16..31), so that name fixes
+exactly the two fields identify() parses.
+
+`fm1-record/test_inquiry_identity.py` builds the 36-byte INQUIRY reply those fields
+imply and checks our side end to end:
+
+```text
+$ python3 fm1-record/test_inquiry_identity.py
+ok  test_a_non_wl82_device_is_refused
+ok  test_a_short_inquiry_reply_is_refused
+ok  test_cdb_is_a_36_byte_inquiry
+ok  test_download_mode_identity_matches_the_documented_name
+ok  test_the_three_supported_products
+ok  test_udisk_mode_is_recognised_as_self_contained
+
+6 checks passed
+```
+
+So on our side of the wire enumeration is settled: the CDB is `12 00 00 00 24 00`,
+36 bytes come back, bytes 8..15 give family `WL82`, bytes 16..31 give `UBOOT1.00`,
+and that product sets `needs_loader` -- the gate the whole upload hangs on.
+
+What is still missing is only the ROM's side: that it emits those bytes. Nothing here
+contains it and it cannot be executed, so closing that needs a unit (one INQUIRY plus
+one READ CAPACITY to the loader-mode device) or an AC791N mask-ROM dump.
